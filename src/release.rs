@@ -1,6 +1,6 @@
 //! New release, new tools. The server remembers which release a symlink (for example `/opt/my-app/current`)
-//! pointed at when it started. It checks after each answer and in the background while idle; once the link points
-//! somewhere else the server exits cleanly, and the MCP client starts it again and reads the new tool list.
+//! pointed at when it started. A watcher reads the link every 30 seconds; once it points somewhere else the server
+//! exits cleanly between requests, and the MCP client starts it again and reads the new tool list.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};

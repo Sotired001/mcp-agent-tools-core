@@ -1,7 +1,26 @@
 # mcp-agent-tools-core
 
-A small Model Context Protocol (MCP) server core in Rust, written by hand on `serde_json`. It speaks JSON-RPC 2.0
-over stdio and gives you:
+AI agents get work done by calling tools: "look up this bike", "change this stock count". This is the small server
+that sits between an agent and the system it works in, and decides what that agent may do.
+
+- **An agent only sees the tools its key allows.** A tool it may not use isn't in its list, so it isn't tempted to
+  try it.
+- **Everything an agent sends is checked before anything happens.** A bad value is refused with the field and the
+  reason. A rule that says no explains itself: "CTY-3 has 0 in stock, so taking 3 would leave -3."
+- **An agent that lacks access asks for it once**, through a tool made for that, instead of guessing or working
+  around the gap. The request goes wherever you send it: a ticket queue, a chat message, a database row.
+- **Every tool comes with a file of recorded examples**: calls it accepts, with the exact answer, and calls it
+  refuses, with the exact reason. The tests run every one, so what a tool is said to do and what it does can't drift
+  apart. The [stock adjustment contract](contract/bike_stock_adjust.json) is a good one to read first.
+
+It comes out of the MCP server inside Thread Ops, a private production system where AI agents work through more than
+300 tools. This repository is the reusable core of that server, generalised, with a made-up bike shop standing in for
+the real tools. It is small on purpose: about 2,700 lines of Rust, three dependencies, no framework.
+
+## For engineers
+
+A Model Context Protocol (MCP) server core in Rust, written by hand on `serde_json`. It speaks JSON-RPC 2.0 over
+stdio and gives you:
 
 - tools declared once, with typed input and output schemas that are both shown to the model and enforced,
 - API key scopes that decide which tools a key can see and call,
@@ -9,8 +28,8 @@ over stdio and gives you:
 - a contract file per tool, checked by `cargo test`, so schemas, handlers and examples can't drift apart,
 - errors that say what went wrong and what to do next, with keys and tokens redacted.
 
-It ships with a made-up sample domain, a tiny in-memory bike shop, and a binary (`bike-shop-mcp`) that serves it.
-The bike shop exists only to show how tools are defined, scoped and tested.
+It ships with a sample domain, a tiny in-memory bike shop, and a binary (`bike-shop-mcp`) that serves it. The bike
+shop exists only to show how tools are defined, scoped and tested.
 
 Dependencies: `serde`, `serde_json`, `sha2`. No MCP SDK, no async runtime.
 
@@ -65,7 +84,8 @@ the error it got. The tool:
 Where requests go is up to the host: implement the one-method `AccessRequests` trait (a ticket queue, a chat
 message, a database row). `MemoryAccessRequests` keeps them in memory for tests and the demo; the demo binary also
 prints each new request on stderr. Errors tell the agent when not to ask: a `ToolError::Refused` (a rule said no)
-and a `ToolError::NotFound` (a wrong id) each carry a hint saying it isn't a missing tool.
+ends by saying the refusal is a rule, not a missing tool, and not to file a request about it; a
+`ToolError::NotFound` (a wrong id) ends by saying to check the id and list or search.
 
 ### A contract test per tool
 
@@ -160,13 +180,17 @@ printf '%s\n' \
 | AGENT_TOOLS_KEY_NAME=helper-bot AGENT_TOOLS_KEY_SCOPES=catalog:read ./target/release/bike-shop-mcp
 ```
 
+That prints three lines of JSON: the answer to `initialize`, the tool list (`bikes_list`, `bike_get` and
+`request_access`), and the Trail Badger with 2 in stock.
+
 The bike shop lives in memory: stock changes and access requests last until the process exits.
 
 ### Restarting on a new release
 
 If the binary runs from a release directory reached through a symlink (`/opt/my-app/current`), set
-`AGENT_TOOLS_RELEASE_LINK` to that link. The server checks it after each answer and every 30 seconds while idle. When
-the link points somewhere else it exits cleanly; a client that restarts its servers picks up the new tool list.
+`AGENT_TOOLS_RELEASE_LINK` to that link. A watcher reads the link every 30 seconds. Once it points somewhere else
+the server exits cleanly, between requests and never in the middle of answering one; a client that restarts its
+servers picks up the new tool list.
 After `notifications/initialized` the server also sends `notifications/tools/list_changed`, so a client that cached
 the old list reads it again.
 
@@ -211,7 +235,8 @@ fn bike_count(ctx: &Ctx<'_, BikeShop>, args: BikeCountArgs) -> Result<Value, Too
 
 Then:
 
-1. Register it in the list your server passes to `Server::new` (for the sample, `bike_shop::tools()`).
+1. Register it in the list your server passes to `Server::new` (for the sample, `bike_shop::tools()`; the sample
+   also has a test that names its tools, `tools_list_shows_only_what_the_key_can_use`, which then wants the new name).
 2. Write `contract/bike_count.json` with at least one valid example and the failures worth pinning down.
 3. Run `cargo test`. It fails until the contract holds, and tells you what the tool really answered.
 
